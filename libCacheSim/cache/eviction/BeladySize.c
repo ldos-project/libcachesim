@@ -15,11 +15,12 @@ extern "C" {
 #endif
 
 // #define EXACT_Belady 1
-static const char *DEFAULT_PARAMS = "n-sample=128";
+static const char *DEFAULT_PARAMS = "n-sample=128,must-admit=false";
 
 typedef struct {
   // how many samples to take at each eviction
   int n_sample;
+  bool must_admit;
 } BeladySize_params_t; /* BeladySize parameters */
 
 // ***********************************************************************
@@ -119,6 +120,15 @@ static bool BeladySize_get(cache_t *cache, const request_t *req) {
 // ****                                                               ****
 // ***********************************************************************
 
+/* On last use, -1 drops the object and INT64_MAX keeps it for eviction. */
+static inline int64_t BeladySize_next_access(const cache_t *cache,
+                                             const request_t *req) {
+  const BeladySize_params_t *params = cache->eviction_params;
+  if (req->next_access_vtime == -1 || req->next_access_vtime == INT64_MAX)
+    return params->must_admit ? INT64_MAX : -1;
+  return req->next_access_vtime;
+}
+
 /**
  * @brief find an object in the cache
  *
@@ -138,10 +148,11 @@ static cache_obj_t *BeladySize_find(cache_t *cache, const request_t *req,
   }
 
   if (update_cache && obj != NULL) {
-    if (req->next_access_vtime == -1 || req->next_access_vtime == INT64_MAX) {
+    int64_t next = BeladySize_next_access(cache, req);
+    if (next == -1) {
       BeladySize_remove(cache, obj->obj_id);
     } else {
-      obj->Belady.next_access_vtime = req->next_access_vtime;
+      obj->Belady.next_access_vtime = next;
     }
   }
 
@@ -159,12 +170,11 @@ static cache_obj_t *BeladySize_find(cache_t *cache, const request_t *req,
  * @return the inserted object
  */
 static cache_obj_t *BeladySize_insert(cache_t *cache, const request_t *req) {
-  if (req->next_access_vtime == -1 || req->next_access_vtime == INT64_MAX) {
-    return NULL;
-  }
+  int64_t next = BeladySize_next_access(cache, req);
+  if (next == -1) return NULL;
 
   cache_obj_t *obj = cache_insert_base(cache, req);
-  obj->Belady.next_access_vtime = req->next_access_vtime;
+  obj->Belady.next_access_vtime = next;
 
   return obj;
 }
@@ -285,7 +295,8 @@ bool BeladySize_remove(cache_t *cache, obj_id_t obj_id) {
  */
 static const char *BeladySize_current_params(BeladySize_params_t *params) {
   static __thread char params_str[128];
-  snprintf(params_str, 128, "n-sample=%d\n", params->n_sample);
+  snprintf(params_str, 128, "n-sample=%d,must-admit=%s\n", params->n_sample,
+           params->must_admit ? "true" : "false");
   return params_str;
 }
 
@@ -317,6 +328,15 @@ static void BeladySize_parse_params(cache_t *cache,
       params->n_sample = (int)strtol(value, &end, 0);
       if (strlen(end) > 2) {
         ERROR("param parsing error, find string \"%s\" after number\n", end);
+      }
+    } else if (strcasecmp(key, "must-admit") == 0) {
+      if (strcasecmp(value, "true") == 0) {
+        params->must_admit = true;
+      } else if (strcasecmp(value, "false") == 0) {
+        params->must_admit = false;
+      } else {
+        ERROR("must-admit expects true or false, got %s\n", value);
+        exit(EXIT_FAILURE);
       }
     } else if (strcasecmp(key, "print") == 0) {
       printf("current parameters: %s\n", BeladySize_current_params(params));
