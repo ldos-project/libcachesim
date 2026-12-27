@@ -246,6 +246,23 @@ Sometimes you need to control each step yourself, for example to build an exclus
 > [!IMPORTANT]
 > `get` increments `cache->n_req` for you. When you call the lower-level functions yourself, increment `cache->n_req` once per user request. Algorithms that measure time in requests ("virtual time") rely on it and misbehave without it.
 
+### Record what the algorithm decides
+
+`get` only tells you whether a request hit. To see which objects were inserted and removed, for example to export an algorithm's decisions and check them with another tool, register a callback:
+
+```c
+static void on_event(void *context, cache_event_t event, obj_id_t id) {
+  fprintf((FILE *)context, "%s %lu\n",
+          event == CACHE_EVENT_INSERT ? "insert" : "remove", (unsigned long)id);
+}
+
+cache_set_event_callback(cache, on_event, stdout);
+```
+
+The callback must not modify the cache. Removals include evictions and explicit deletes. Algorithms that manage their own storage or wrap other caches, such as S3-FIFO, may not report every change.
+
+Copies of a cache do not inherit its callback, so `simulate_at_multi_sizes()` reports nothing. Register one on each cache and use `simulate_with_multi_caches()` instead. Those caches run on different threads, so give each its own context.
+
 ---
 
 ## Run many simulations in parallel

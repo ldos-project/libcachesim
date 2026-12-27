@@ -118,6 +118,18 @@ void cache_struct_free(cache_t *cache) {
   my_free(sizeof(cache_t), cache);
 }
 
+void cache_set_event_callback(cache_t *cache, cache_event_callback_t callback,
+                              void *context) {
+  cache->event_callback = callback;
+  cache->event_context = context;
+}
+
+static void warn_callback_not_copied(const cache_t *old_cache) {
+  if (old_cache->event_callback != NULL)
+    WARN("%s: the new cache does not inherit the event callback\n",
+         old_cache->cache_name);
+}
+
 void cache_check_no_params(const cache_t *cache,
                            const char *cache_specific_params) {
   if (cache_specific_params == NULL || cache_specific_params[0] == '\0') {
@@ -163,6 +175,7 @@ cache_t *clone_cache(const cache_t *old_cache) {
   };
   CHECK_COMMON_CACHE_PARAMS_COPIED_ABOVE();
   cache_t *cache = old_cache->cache_init(cc_params, old_cache->init_params);
+  warn_callback_not_copied(old_cache);
   if (old_cache->admissioner != NULL) {
     cache->admissioner = old_cache->admissioner->clone(old_cache->admissioner);
   }
@@ -190,6 +203,7 @@ cache_t *create_cache_with_new_size(const cache_t *old_cache,
   };
   CHECK_COMMON_CACHE_PARAMS_COPIED_ABOVE();
   cache_t *cache = old_cache->cache_init(cc_params, old_cache->init_params);
+  warn_callback_not_copied(old_cache);
   if (old_cache->admissioner != NULL) {
     cache->admissioner = old_cache->admissioner->clone(old_cache->admissioner);
   }
@@ -363,6 +377,8 @@ cache_obj_t *cache_insert_base(cache_t *cache, const request_t *req) {
   cache_obj->next_access_vtime = req->next_access_vtime;
   cache_obj->freq = 0;
   cache_obj->cost = req_cost_or_one(req);
+  if (cache->event_callback != NULL)
+    cache->event_callback(cache->event_context, CACHE_EVENT_INSERT, req->obj_id);
 
   return cache_obj;
 }
@@ -484,6 +500,8 @@ void cache_remove_obj_base(cache_t *cache, cache_obj_t *obj,
   cache_pin_scan_obj_leaves(obj);
   cache->occupied_byte -= (obj->obj_size + cache->obj_md_size);
   cache->n_obj -= 1;
+  if (cache->event_callback != NULL)
+    cache->event_callback(cache->event_context, CACHE_EVENT_REMOVE, obj->obj_id);
   if (remove_from_hashtable) {
     hashtable_delete(cache->hashtable, obj);
   }

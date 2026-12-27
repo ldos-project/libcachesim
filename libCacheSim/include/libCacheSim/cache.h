@@ -58,6 +58,10 @@ typedef bool (*cache_need_eviction_func_ptr)(cache_t *, const request_t *);
 
 typedef void (*cache_evict_func_ptr)(cache_t *, const request_t *);
 
+typedef enum { CACHE_EVENT_INSERT, CACHE_EVENT_REMOVE } cache_event_t;
+typedef void (*cache_event_callback_t)(void *context, cache_event_t event,
+                                       obj_id_t obj_id);
+
 typedef cache_obj_t *(*cache_to_evict_func_ptr)(cache_t *, const request_t *);
 
 typedef bool (*cache_remove_func_ptr)(cache_t *, obj_id_t);
@@ -192,6 +196,9 @@ struct cache {
 
   struct prefetcher *prefetcher;
 
+  cache_event_callback_t event_callback;
+  void *event_context;
+
   /* optional, NULL unless the algorithm needs whole-request structure */
   cache_record_request_func_ptr record_request;
 
@@ -277,6 +284,18 @@ cache_t *cache_struct_init(const char *cache_name, common_cache_params_t params,
  * @param cache
  */
 void cache_struct_free(cache_t *cache);
+
+/* cache_insert_base and cache_remove_obj_base report object IDs during
+ * updates to this cache. cache_evict_base calls cache_remove_obj_base.
+ * A NULL callback disables reporting.
+ *
+ * Copies made by clone_cache or create_cache_with_new_size, including those
+ * in simulate_at_multi_sizes, do not inherit the callback. They may run on
+ * other threads, so sharing one context would be unsafe. To observe several
+ * caches, register a callback with its own context on each one and run them
+ * with simulate_with_multi_caches. */
+void cache_set_event_callback(cache_t *cache, cache_event_callback_t callback,
+                              void *context);
 
 /**
  * @brief for an eviction algorithm that takes no parameters, call from its
